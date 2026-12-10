@@ -18,6 +18,8 @@ async def order_proxy(
 ):
     body = await request.body()
     header = dict(request.headers)
+    header.pop("host", None)
+    header.pop("content-length", None)
 
     if hasattr(request.state,"user"):
         print(request.state.user["role"])

@@ -4,9 +4,9 @@ from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, Asyn
 import os
 from app.core.config import settings
 
-win_host_ip = os.popen("ip route show | grep default | awk '{print $3}'").read().strip()
+db_host = settings.database_hostname or os.popen("ip route show | grep default | awk '{print $3}'").read().strip() or "localhost"
 
-SQLALCHEMY_DATABASE_URL = f"postgresql+asyncpg://{settings.database_username}:{settings.database_password}@{win_host_ip}/{settings.database_name}"
+SQLALCHEMY_DATABASE_URL = f"postgresql+asyncpg://{settings.database_username}:{settings.database_password}@{db_host}:{settings.database_port}/{settings.database_name}"
 
 engine = create_async_engine(SQLALCHEMY_DATABASE_URL,echo=False)
 

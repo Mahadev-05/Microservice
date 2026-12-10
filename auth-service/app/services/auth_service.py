@@ -29,7 +29,7 @@ class AuthService:
 
     async def authenticate_user(self,user:UserLogin):
         user_db = await self.auth_repository.get_user_by_email(user.email)
-        if not user:
+        if not user_db:
             raise ValueError("Invalid email or password")
         if not verify_password(user.password, user_db.hashed_password):
             raise ValueError("Invalid email or password")

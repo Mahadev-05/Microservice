@@ -16,6 +16,11 @@ class ProductResponse(BaseModel):
     id: UUID
     name: str
     price: float
+    description: str | None = None
+    category_id: int | None = None
+    stock_quantity: int | None = None
+    image_url: str | None = None
+    is_active: bool | None = None
     
     class Config:
         from_attributes = True

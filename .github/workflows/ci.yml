@@ -1,0 +1,214 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master, auth-servies]
+  pull_request:
+    branches: [main, master, auth-servies]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python-services:
+    name: Python (${{ matrix.service }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service:
+          - contracts
+          - api-gateway
+          - auth-service
+          - product-service
+          - order-service
+          - notification-services
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.11"
+
+      - name: Install dependencies
+        working-directory: ${{ matrix.service }}
+        run: uv sync --frozen
+
+      - name: Bytecode compile check
+        working-directory: ${{ matrix.service }}
+        run: |
+          if [ "${{ matrix.service }}" = "contracts" ]; then
+            uv run python -m compileall -q src
+          else
+            uv run python -m compileall -q app
+          fi
+
+      - name: App import & unit smoke tests
+        working-directory: ${{ matrix.service }}
+        env:
+          AUTH_SERVICE_URL: http://localhost:8001
+          PRODUCT_SERVICE_URL: http://localhost:8002
+          ORDER_SERVICE_URL: http://localhost:8003
+          JWT_SECRET_KEY: ci-test-secret-key
+          JWT_ALGORITHM: HS256
+          DATABASE_HOSTNAME: localhost
+          DATABASE_PORT: "5432"
+          DATABASE_USERNAME: postgres
+          DATABASE_PASSWORD: postgres
+          DATABASE_NAME: test_db
+          ACCESS_TOKEN_EXPIRE_MINUTES: "30"
+          REFRESH_TOKEN_EXPIRE_DAYS: "7"
+          GOOGLE_CLIENT_ID: ci-client-id
+          GOOGLE_CLIENT_SECRET: ci-client-secret
+          GOOGLE_REDIRECT_URI: http://localhost:8000/api/auth/google/callback
+          RESEND_API_KEY: ci-resend-key
+          BASE_URL: http://localhost:8000/api/auth
+          RABBITMQ_URL: amqp://guest:guest@localhost:5672/
+        run: |
+          if [ "${{ matrix.service }}" = "contracts" ]; then
+            uv run python -c "import contracts; from contracts.events.event_types import EventType; print('contracts ok')"
+          else
+            uv run python -c "import app.main; print('${{ matrix.service }} import ok')"
+          fi
+          if [ -d tests ]; then
+            uv run python -m unittest discover -s tests -v
+          fi
+
+  integration-lifespan:
+    name: Service Lifespan Integration (Postgres + RabbitMQ)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      rabbitmq:
+        image: rabbitmq:3.13-alpine
+        ports:
+          - 5672:5672
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Create service databases
+        run: |
+          PGPASSWORD=postgres psql -h 127.0.0.1 -U postgres -c "CREATE DATABASE auth_db;"
+          PGPASSWORD=postgres psql -h 127.0.0.1 -U postgres -c "CREATE DATABASE product_db;"
+          PGPASSWORD=postgres psql -h 127.0.0.1 -U postgres -c "CREATE DATABASE order_db;"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.11"
+
+      - name: Verify DB & RabbitMQ lifespan startup
+        env:
+          DATABASE_HOSTNAME: 127.0.0.1
+          DATABASE_PORT: "5432"
+          DATABASE_USERNAME: postgres
+          DATABASE_PASSWORD: postgres
+          JWT_SECRET_KEY: ci-test-secret-key
+          JWT_ALGORITHM: HS256
+          ACCESS_TOKEN_EXPIRE_MINUTES: "30"
+          REFRESH_TOKEN_EXPIRE_DAYS: "7"
+          GOOGLE_CLIENT_ID: ci-client-id
+          GOOGLE_CLIENT_SECRET: ci-client-secret
+          GOOGLE_REDIRECT_URI: http://localhost:8000/api/auth/google/callback
+          RESEND_API_KEY: ci-resend-key
+          BASE_URL: http://localhost:8000/api/auth
+          RABBITMQ_URL: amqp://guest:guest@127.0.0.1:5672/
+          AUTH_SERVICE_URL: http://127.0.0.1:8001
+          PRODUCT_SERVICE_URL: http://127.0.0.1:8002
+          ORDER_SERVICE_URL: http://127.0.0.1:8003
+        run: |
+          run_lifespan() {
+            svc="$1"
+            db="$2"
+            (
+              cd "$svc"
+              export DATABASE_NAME="$db"
+              uv sync --frozen
+              uv run python -c "import asyncio, app.main as m
+          async def test():
+              async with m.app.router.lifespan_context(m.app):
+                  await asyncio.sleep(0.2)
+          asyncio.run(test())
+          print('$svc lifespan OK')
+          "
+            )
+          }
+          run_lifespan auth-service auth_db
+          run_lifespan product-service product_db
+          run_lifespan order-service order_db
+          run_lifespan notification-services unused
+
+  frontend:
+    name: Frontend (TypeScript + Vite)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck & build
+        run: npm run build
+
+  docker-build-check:
+    name: Docker Build (${{ matrix.service }})
+    needs: [python-services, frontend]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service:
+          - api-gateway
+          - auth-service
+          - product-service
+          - order-service
+          - notification-services
+          - frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build image (no push)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.service }}/Dockerfile
+          push: false
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}

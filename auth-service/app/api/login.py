@@ -16,7 +16,10 @@ def login_page():
     return {"welcome to login page"}
 @router.post("/login",response_model=TokenResponse)
 async def login_with_password(user:UserLogin, response: Response,auth_service:AuthService=Depends(get_auth_service)):
-    user = await auth_service.authenticate_user(user)
+    try:
+        user = await auth_service.authenticate_user(user)
+    except ValueError as e:
+        raise HTTPException(status_code=401, detail=str(e))
     
     access_token = user.access_token
     refresh_token = user.refresh_token
@@ -106,30 +109,23 @@ async def google_callback(response:Response,code:str=None,
         #     db.add(user)
         #     db.commit()
         #     db.refresh(user)
-        user = auth_service.authenticate_or_register_google_user(email,google_id,username)
+        user = await auth_service.authenticate_or_register_google_user(email,google_id,username)
         payload = TokenPayload(sub=user.id,email=user.email,role=user.role).model_dump()
 
         jwt_token = create_access_token(payload)
         refresh_token = create_refresh_token(payload)
         
-        response.set_cookie(
+        redirect_resp = RedirectResponse(
+            url=f"http://localhost:5173/#access_token={jwt_token}"
+        )
+        redirect_resp.set_cookie(
             key="refresh_token",
             value=refresh_token,
             httponly=True,
             secure=True,
             samesite="lax"
         )
-
-        return {
-            "message":"Successfully logged in via Google!",
-            "access_token":jwt_token,
-            "token_type":"bearer",
-            "user":{
-                "id":user.id,
-                "email":user.email,
-                "username":user.username
-            }
-        }
+        return redirect_resp
 
 @router.get("/verify-email")
 async def verify_email(token:str,auth_service:AuthService=Depends(get_auth_service)):    

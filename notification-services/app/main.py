@@ -30,6 +30,10 @@ app = FastAPI(
     lifespan=lifespan
 )
 
+@app.get("/")
+def get_root():
+    return {"message": "Welcome to the Notification Service"}
+
 @app.get("/rabbitmq-health")
 async def rabbitmq_health():
 

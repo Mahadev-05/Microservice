@@ -1,5 +1,4 @@
-from fastapi import APIRouter
-from fastapi import Depends
+from fastapi import APIRouter, Depends, HTTPException
 
 from app.core.security import create_verification_token
 
@@ -21,8 +20,10 @@ async def register_user(user: UserCreate,
         email = user_data.email
         email_token = create_verification_token(email) 
         await auth_service.send_verification_email(email,email_token)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        raise Exception(f"Error occured during registraion:{e}")
+        raise HTTPException(status_code=500, detail=f"Error occured during registration: {e}")
 
     return {
             "message": "User registered successfully. Please check your email to verify your account.(remove email token from here only testing)",

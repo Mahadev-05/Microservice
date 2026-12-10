@@ -28,6 +28,10 @@ async def lifespan(app: FastAPI):
 app = FastAPI(lifespan=lifespan)
 app.include_router(orders.router)
 
+@app.get("/")
+def get_root():
+    return {"message": "Welcome to the Order Service"}
+
 # def get_http_client() -> httpx.AsyncClient:
 #     return state["async_client"]
 

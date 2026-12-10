@@ -44,8 +44,13 @@ async def auth_proxy(
         params = dict(request.query_params)
     )
 
-    return Response(
+    out = Response(
         content=response.content,
         status_code=response.status_code,
         media_type=response.headers.get("content-type")
     )
+    if "location" in response.headers:
+        out.headers["location"] = response.headers["location"]
+    for cookie in response.headers.get_list("set-cookie"):
+        out.headers.append("set-cookie", cookie)
+    return out

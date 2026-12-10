@@ -24,6 +24,8 @@ async def product_proxy(
     body = await request.body()
     # print(path)
     header = dict(request.headers)
+    header.pop("host", None)
+    header.pop("content-length", None)
 
     if hasattr(request.state,"user"):
         header["X-User-ID"] = str(
